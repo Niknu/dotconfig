@@ -1,14 +1,56 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-#devcontainer build --config .devcontainer/devcontainer.json --workspace-folder . -- bash &&
-#    devcontainer up --config .devcontainer/devcontainer.json --workspace-folder . -- bash &&
-#    devcontainer exec --config .devcontainer/devcontainer.json --workspace-folder . -- bash
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [OPTIONS] [NAME]
 
-if [[ -z "${1:-}" ]]; then
+Options:
+  -n, --no-cache    Rebuild image without Docker cache and force a fresh container
+  -h, --help        Show this help
+
+Arguments:
+  NAME              Optional subfolder under .devcontainer/ (uses .devcontainer/<NAME>/devcontainer.json)
+                     If omitted, uses .devcontainer/devcontainer.json
+EOF
+}
+
+NO_CACHE=false
+NAME=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -n|--no-cache)
+            NO_CACHE=true
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "Error: unknown option: $1" >&2
+            usage
+            exit 1
+            ;;
+        *)
+            if [[ -n "$NAME" ]]; then
+                echo "Error: unexpected extra argument: $1" >&2
+                exit 1
+            fi
+            NAME="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$NAME" ]]; then
     CONFIG=".devcontainer/devcontainer.json"
 else
-    NAME="$1"
     CONFIG=".devcontainer/${NAME}/devcontainer.json"
 fi
 
@@ -18,16 +60,33 @@ if [[ ! -f "$CONFIG" ]]; then
 fi
 
 echo "Using config:   $CONFIG"
+echo "No cache:       $NO_CACHE"
 
-devcontainer build \
-    --config "$CONFIG" \
-    --workspace-folder .
+BUILD_ARGS=(--config "$CONFIG" --workspace-folder .)
+UP_ARGS=(--config "$CONFIG" --workspace-folder .)
 
-devcontainer up \
-    --config "$CONFIG" \
-    --workspace-folder .
+if $NO_CACHE; then
+    BUILD_ARGS+=(--no-cache)
+    # up also (re)builds internally; force it to skip cache and
+    # tear down/recreate the container so the new image is actually used
+    UP_ARGS+=(--build-no-cache --remove-existing-container)
+fi
 
+devcontainer build "${BUILD_ARGS[@]}"
+
+devcontainer up "${UP_ARGS[@]}"
+
+# The interactive shell owns the session. A non-zero exit here (e.g. colcon
+# returning 2 on a compile error) must not kill the launcher, otherwise the
+# terminal is torn down and the container's keep-alive gets SIGHUP'd.
+set +e
 devcontainer exec \
     --config "$CONFIG" \
     --workspace-folder . \
     -- bash
+status=$?
+set -e
+
+if (( status != 0 )); then
+    echo "Shell exited with status $status; container is still running." >&2
+fi
