@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# docker-buildx >= 0.38 requires explicit --allow=fs.read=... for files read
+# outside the build context. The devcontainer CLI generates its
+# "Dockerfile-with-features" under /tmp, which is outside the build context,
+# so the build fails with:
+#   additional privileges requested: pass "--allow=fs.read=..." to grant ...
+# Disabling the bake filesystem-entitlement check restores the old behaviour.
+export BUILDX_BAKE_ENTITLEMENTS_FS=false
+
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [NAME]
